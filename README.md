@@ -8,6 +8,12 @@ Public release artifacts, signed update manifest and one-click installer for **1
 curl -fsSL https://raw.githubusercontent.com/chas0000/115-Rapid-Mesh-releases/main/install.sh | sudo bash
 ```
 
+带参数运行示例（指定端口、管理员初始密码并固定版本）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/chas0000/115-Rapid-Mesh-releases/main/install.sh | sudo bash -s -- --port 8080 --password 'YourStrongPassword' --version v0.1.2
+```
+
 常用参数：
 
 - `--port 8080` 监听端口
