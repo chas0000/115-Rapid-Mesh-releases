@@ -29,6 +29,7 @@ LISTEN=""
 VERSION=""
 LOCAL_TARBALL=""
 PASSWORD=""
+USERNAME=""
 UNINSTALL=0
 PURGE=0
 YES=0
@@ -50,6 +51,7 @@ usage() {
   sudo bash install.sh --uninstall          卸载服务与二进制（保留配置和数据）
   sudo bash install.sh --uninstall --purge  连同配置、数据、系统用户一并删除（需 --yes 或交互确认）
   sudo bash install.sh --password '新密码'  已有安装时：重置管理员密码（不影响数据）
+  sudo bash install.sh --username 新用户名  设置/修改管理员登录用户名（不影响数据）
 
 安装目录: /opt/rapid-mesh   配置: /etc/rapid-mesh   数据: /var/lib/rapid-mesh
 EOF
@@ -62,6 +64,7 @@ while [[ $# -gt 0 ]]; do
     --port) PORT="${2:-}"; shift 2 ;;
     --listen) LISTEN="${2:-}"; shift 2 ;;
     --password) PASSWORD="${2:-}"; shift 2 ;;
+    --username) USERNAME="${2:-}"; shift 2 ;;
     --uninstall) UNINSTALL=1; shift ;;
     --purge) PURGE=1; shift ;;
     --yes) YES=1; shift ;;
@@ -222,30 +225,56 @@ else
   [[ -n "$CONF_PORT" ]] && PORT="$CONF_PORT"
 fi
 
+CUR_PW=""
+CUR_USER=""
+if [[ -f "$ENV_FILE" ]]; then
+  CUR_PW="$(sed -n 's/^RAPIDMESH_ADMIN_PASSWORD=//p' "$ENV_FILE" | head -1)"
+  CUR_USER="$(sed -n 's/^RAPIDMESH_ADMIN_USERNAME=//p' "$ENV_FILE" | head -1)"
+fi
 NEW_PASSWORD=""
 PASSWORD_UPDATED=0
+USERNAME_UPDATED=0
 if [[ ! -f "$ENV_FILE" ]]; then
   if [[ -z "$PASSWORD" ]]; then
     PASSWORD="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | cut -c1-18)"
   fi
-  printf 'RAPIDMESH_ADMIN_PASSWORD=%s\n' "$PASSWORD" > "$ENV_FILE"
-  chmod 0600 "$ENV_FILE"
   NEW_PASSWORD="$PASSWORD"
   info "已生成管理员初始密码并写入 ${ENV_FILE}（0600）"
-elif [[ -n "$PASSWORD" ]]; then
-  printf 'RAPIDMESH_ADMIN_PASSWORD=%s\n' "$PASSWORD" > "$ENV_FILE"
-  chmod 0600 "$ENV_FILE"
-  PASSWORD_UPDATED=1
-fi
-
-if [[ "$PASSWORD_UPDATED" -eq 1 ]]; then
-  info "重置管理员密码（不影响数据）"
-  if command -v runuser >/dev/null 2>&1; then
-    runuser -u "$SERVICE_USER" -- "${BIN}" -config "$CONF" -reset-password "$PASSWORD" >/dev/null \
-      || die "重置管理员密码失败（密码至少 8 位）"
+else
+  if [[ -n "$PASSWORD" ]]; then
+    PASSWORD_UPDATED=1
   else
-    su -s /bin/sh "$SERVICE_USER" -c "$(printf '%q ' "${BIN}" -config "$CONF" -reset-password "$PASSWORD")" >/dev/null \
-      || die "重置管理员密码失败（密码至少 8 位）"
+    PASSWORD="$CUR_PW"
+  fi
+  if [[ -n "$USERNAME" ]]; then
+    USERNAME_UPDATED=1
+  else
+    USERNAME="$CUR_USER"
+  fi
+fi
+{
+  printf 'RAPIDMESH_ADMIN_PASSWORD=%s\n' "$PASSWORD"
+  if [[ -n "$USERNAME" ]]; then
+    printf 'RAPIDMESH_ADMIN_USERNAME=%s\n' "$USERNAME"
+  fi
+} > "$ENV_FILE"
+chmod 0600 "$ENV_FILE"
+
+if [[ "$PASSWORD_UPDATED" -eq 1 || "$USERNAME_UPDATED" -eq 1 ]]; then
+  info "更新管理员账号（不影响数据）"
+  RESET_ARGS=(-config "$CONF")
+  if [[ "$USERNAME_UPDATED" -eq 1 ]]; then
+    RESET_ARGS+=(-reset-username "$USERNAME")
+  fi
+  if [[ "$PASSWORD_UPDATED" -eq 1 ]]; then
+    RESET_ARGS+=(-reset-password "$PASSWORD")
+  fi
+  if command -v runuser >/dev/null 2>&1; then
+    runuser -u "$SERVICE_USER" -- "${BIN}" "${RESET_ARGS[@]}" >/dev/null \
+      || die "更新管理员账号失败（用户名最多 64 字符，密码至少 8 位）"
+  else
+    su -s /bin/sh "$SERVICE_USER" -c "$(printf '%q ' "${BIN}" "${RESET_ARGS[@]}")" >/dev/null \
+      || die "更新管理员账号失败（用户名最多 64 字符，密码至少 8 位）"
   fi
 fi
 
@@ -301,7 +330,7 @@ LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo
 echo "115 Rapid Mesh ${VER} 安装完成"
 echo "  访问地址: http://${LAN_IP:-127.0.0.1}:${PORT}/"
-echo "  管理员:   admin"
+echo "  管理员:   ${USERNAME:-admin}"
 if [[ -n "$NEW_PASSWORD" ]]; then
   echo "  初始密码: ${NEW_PASSWORD}"
   echo "            （仅首次显示，同时保存在 ${ENV_FILE}）"
