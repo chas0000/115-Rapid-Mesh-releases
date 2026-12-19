@@ -31,6 +31,7 @@ LOCAL_TARBALL=""
 PASSWORD=""
 UNINSTALL=0
 PURGE=0
+YES=0
 
 die() { echo "错误: $*" >&2; exit 1; }
 info() { echo "==> $*"; }
@@ -47,7 +48,8 @@ usage() {
   sudo bash install.sh --password 'xxx'     指定管理员初始密码（默认随机生成）
   sudo bash install.sh --local file.tar.gz  使用本地安装包（离线 / 自编译）
   sudo bash install.sh --uninstall          卸载服务与二进制（保留配置和数据）
-  sudo bash install.sh --uninstall --purge  连同配置、数据、系统用户一并删除
+  sudo bash install.sh --uninstall --purge  连同配置、数据、系统用户一并删除（需 --yes 或交互确认）
+  sudo bash install.sh --password '新密码'  已有安装时：重置管理员密码（不影响数据）
 
 安装目录: /opt/rapid-mesh   配置: /etc/rapid-mesh   数据: /var/lib/rapid-mesh
 EOF
@@ -62,6 +64,7 @@ while [[ $# -gt 0 ]]; do
     --password) PASSWORD="${2:-}"; shift 2 ;;
     --uninstall) UNINSTALL=1; shift ;;
     --purge) PURGE=1; shift ;;
+    --yes) YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "未知参数: $1（--help 查看用法）" ;;
   esac
@@ -74,6 +77,14 @@ if [[ "$REPO" == __* || "$PUBKEY_PEM" == __* ]]; then
 fi
 
 if [[ $UNINSTALL -eq 1 ]]; then
+  if [[ $PURGE -eq 1 && $YES -eq 0 ]]; then
+    if [[ -t 0 ]]; then
+      read -r -p "输入 PURGE 确认删除配置与数据（不可恢复）: " ans
+      [[ "$ans" == "PURGE" ]] || die "已取消"
+    else
+      die "--purge 会删除配置与数据，非交互运行请显式加 --yes"
+    fi
+  fi
   info "停止并移除 ${SERVICE}"
   systemctl disable --now "$SERVICE" 2>/dev/null || true
   rm -f "$UNIT"
@@ -171,6 +182,18 @@ tar -xzf "$TARBALL" -C "$TMP/extract" rapid-mesh || die "解压安装包失败"
 info "停止旧服务（若存在）"
 systemctl stop "$SERVICE" 2>/dev/null || true
 
+# 升级/重装前自动备份数据（服务已停止，文件一致）；--purge 也不会删除此目录
+BACKUP_ROOT="/var/backups/rapid-mesh"
+if [[ -f "${DATA_DIR}/rapidmesh.db" ]]; then
+  BK="${BACKUP_ROOT}/pre-install-$(date +%Y%m%d-%H%M%S)"
+  install -d -m 0700 "$BK"
+  for f in rapidmesh.db rapidmesh.db-wal rapidmesh.db-shm master.key jwt.key; do
+    [[ -f "${DATA_DIR}/${f}" ]] && cp -a "${DATA_DIR}/${f}" "${BK}/"
+  done
+  ls -1dt "${BACKUP_ROOT}"/pre-install-* 2>/dev/null | tail -n +6 | xargs -r rm -rf
+  info "升级前已备份数据到 ${BK}（保留最近 5 份）"
+fi
+
 id -u "$SERVICE_USER" >/dev/null 2>&1 \
   || useradd --system --no-create-home --home-dir "$DATA_DIR" --shell /usr/sbin/nologin "$SERVICE_USER"
 install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$BIN_DIR" "$DATA_DIR"
@@ -200,6 +223,7 @@ else
 fi
 
 NEW_PASSWORD=""
+PASSWORD_UPDATED=0
 if [[ ! -f "$ENV_FILE" ]]; then
   if [[ -z "$PASSWORD" ]]; then
     PASSWORD="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | cut -c1-18)"
@@ -208,6 +232,21 @@ if [[ ! -f "$ENV_FILE" ]]; then
   chmod 0600 "$ENV_FILE"
   NEW_PASSWORD="$PASSWORD"
   info "已生成管理员初始密码并写入 ${ENV_FILE}（0600）"
+elif [[ -n "$PASSWORD" ]]; then
+  printf 'RAPIDMESH_ADMIN_PASSWORD=%s\n' "$PASSWORD" > "$ENV_FILE"
+  chmod 0600 "$ENV_FILE"
+  PASSWORD_UPDATED=1
+fi
+
+if [[ "$PASSWORD_UPDATED" -eq 1 ]]; then
+  info "重置管理员密码（不影响数据）"
+  if command -v runuser >/dev/null 2>&1; then
+    runuser -u "$SERVICE_USER" -- "${BIN}" -config "$CONF" -reset-password "$PASSWORD" >/dev/null \
+      || die "重置管理员密码失败（密码至少 8 位）"
+  else
+    su -s /bin/sh "$SERVICE_USER" -c "$(printf '%q ' "${BIN}" -config "$CONF" -reset-password "$PASSWORD")" >/dev/null \
+      || die "重置管理员密码失败（密码至少 8 位）"
+  fi
 fi
 
 cat > "$UNIT" <<EOF
@@ -266,9 +305,12 @@ echo "  管理员:   admin"
 if [[ -n "$NEW_PASSWORD" ]]; then
   echo "  初始密码: ${NEW_PASSWORD}"
   echo "            （仅首次显示，同时保存在 ${ENV_FILE}）"
+elif [[ "$PASSWORD_UPDATED" -eq 1 ]]; then
+  echo "  管理员密码: 已重置为本次 --password 指定的密码"
 else
   echo "  初始密码: 沿用已有（${ENV_FILE}，首次安装时生成）"
 fi
+echo "  数据保留: 重装/升级不会清空 ${DATA_DIR}；升级前自动备份到 ${BACKUP_ROOT}/"
 echo "  二进制:   ${BIN}"
 echo "  配置:     ${CONF}"
 echo "  数据:     ${DATA_DIR}"
