@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # 115 Rapid Mesh 一键安装 / 升级 / 卸载脚本
 #
-#   curl -fsSL https://raw.githubusercontent.com/chas0000/115-Rapid-Mesh-releases/main/install.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/<owner>/115-Rapid-Mesh-releases/main/install.sh | sudo bash
 #   sudo bash install.sh [--version v0.1.0] [--port 8080] [--password 密码] [--local 本地tar.gz]
 #   sudo bash install.sh --uninstall [--purge]
 set -euo pipefail
 
-REPO="chas0000/115-Rapid-Mesh-releases"
+# 这两个占位符由 scripts/build-release.sh 在打包时替换为实际的 release 仓库与
+# 签名公钥；也可用环境变量 RAPID_MESH_RELEASE_REPO 覆盖仓库。
+REPO="${RAPID_MESH_RELEASE_REPO:-chas0000/115-Rapid-Mesh-releases}"
 LATEST_MANIFEST_URL="https://github.com/${REPO}/releases/latest/download/manifest.json"
 PUBKEY_PEM='-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAPYDR3Gqr/7/kkC6LGz5ZKLcGYAhDnXNsvTTOCvu74BY=
@@ -67,6 +69,11 @@ done
 
 [[ $EUID -eq 0 ]] || die "请使用 root 运行（sudo bash install.sh）"
 command -v systemctl >/dev/null 2>&1 || die "需要 systemd"
+if [[ "$REPO" == "chas0000/115-Rapid-Mesh-releases" || "$PUBKEY_PEM" == "-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAPYDR3Gqr/7/kkC6LGz5ZKLcGYAhDnXNsvTTOCvu74BY=
+-----END PUBLIC KEY-----" ]]; then
+  die "这是未渲染的模板脚本，请使用 release 仓库 main 分支的 install.sh，或用 scripts/build-release.sh 生成发布包"
+fi
 
 if [[ $UNINSTALL -eq 1 ]]; then
   info "停止并移除 ${SERVICE}"
