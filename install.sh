@@ -69,9 +69,7 @@ done
 
 [[ $EUID -eq 0 ]] || die "请使用 root 运行（sudo bash install.sh）"
 command -v systemctl >/dev/null 2>&1 || die "需要 systemd"
-if [[ "$REPO" == "chas0000/115-Rapid-Mesh-releases" || "$PUBKEY_PEM" == "-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAPYDR3Gqr/7/kkC6LGz5ZKLcGYAhDnXNsvTTOCvu74BY=
------END PUBLIC KEY-----" ]]; then
+if [[ "$REPO" == __* || "$PUBKEY_PEM" == __* ]]; then
   die "这是未渲染的模板脚本，请使用 release 仓库 main 分支的 install.sh，或用 scripts/build-release.sh 生成发布包"
 fi
 
